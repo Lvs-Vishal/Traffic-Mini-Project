@@ -1,0 +1,9 @@
+scenario,controller,vehicles_arrived,vehicles_served,vehicles_queued,total_waiting,average_wait
+Balanced,Adaptive,668,665,3,5991,8.9686
+Balanced,Fixed,668,662,6,7836,11.7305
+NS heavy,Adaptive,1200,1197,3,12362,10.3017
+NS heavy,Fixed,1200,991,209,210332,175.2767
+EW heavy,Adaptive,1200,1193,7,12342,10.2850
+EW heavy,Fixed,1200,998,202,211833,176.5275
+Changing,Adaptive,1200,1195,5,12349,10.2908
+Changing,Fixed,1200,1098,102,128816,107.3467
