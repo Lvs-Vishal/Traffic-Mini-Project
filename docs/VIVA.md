@@ -1,7 +1,7 @@
 # Viva Questions and Answers
 
-These 25 questions are based on the actual code in `rtl/traffic_controller.v`,
-`tb/tb_traffic_controller.v` and `tb/tb_compare.v`.
+These 26 questions are based on the actual code in `rtl/traffic_controller.v`,
+`tb/tb_traffic_controller.v`, `tb/tb_compare.v` and `tb/tb_sweep.v`.
 
 ## 1. What does this project do?
 It is a simulation-only Verilog-2001 controller for a crossing of two roads,
@@ -79,8 +79,9 @@ In `green_for_level`:
 | `10` | high | `GREEN_HIGH` = 30 |
 | `11` | high | `GREEN_HIGH` = 30 |
 
-If `ADAPTIVE == 0`, the function returns `GREEN_FIXED` = 20 for every level.
-`ADAPTIVE` is a constant parameter, so each instance has fixed behaviour.
+If `ADAPTIVE == 0`, the function returns `GREEN_FIXED`, whose default is 20,
+for every level; it can be overridden per instance. `ADAPTIVE` is a constant
+parameter, so each instance has fixed behaviour.
 
 ## 11. What is `next_dir` used for?
 `next_dir` remembers which road gets the normal green after all red. Reset sets
@@ -164,9 +165,10 @@ values at the start and again when reset is applied in the middle of a walk.
 Parameters make the controller reusable without editing the logic. `ADAPTIVE`
 selects adaptive or fixed green time for a whole instance. `GREEN_FIXED`,
 `GREEN_LOW`, `GREEN_MED`, `GREEN_HIGH`, `YELLOW_TIME`, `ALLRED_TIME` and
-`PED_TIME` set the timing values. The main testbench uses the defaults, while
-the comparison testbench creates one instance with `ADAPTIVE = 1` and one with
-`ADAPTIVE = 0`.
+`PED_TIME` set the timing values. The main testbench uses the defaults, the
+comparison testbench creates one `ADAPTIVE = 1` instance and one `ADAPTIVE = 0`
+instance with `GREEN_FIXED = 20`, and the sweep testbench creates three fixed
+instances with `GREEN_FIXED = 10`, 20 and 30.
 
 ## 23. What does the main testbench check on every cycle, and what was the result?
 After each rising edge it checks: (1) NS and EW are never both non-red,
@@ -181,25 +183,70 @@ SUMMARY: PASS (2340 checks, 0 errors)
 ```
 
 ## 24. How does the comparison testbench work, and what did it show?
-It runs an `ADAPTIVE = 1` and an `ADAPTIVE = 0` instance with identical
-deterministic arrivals and separate queues for each controller. A green road
-serves one queued vehicle per cycle, and each controller's traffic level comes
-from its own queue. Four scenarios (Balanced, NS heavy, EW heavy, Changing) run
-for 2000 cycles each. In our run, adaptive had lower total waiting and fewer
+It runs an `ADAPTIVE = 1` controller and an `ADAPTIVE = 0` controller with the
+default `GREEN_FIXED = 20` on identical deterministic arrivals with separate
+queues for each controller. A green road serves one queued vehicle per cycle,
+and each controller's traffic level comes from its own queue. Four scenarios
+(Balanced, NS heavy, EW heavy, Changing) run for 2000 cycles each. Compared
+with the 20-cycle fixed timer, adaptive had lower total waiting and fewer
 queued vehicles in all four scenarios. For example, average wait was 10.3017
 vs 175.2767 in NS heavy and 8.9686 vs 11.7305 in Balanced. The full table is in
 `results/comparison.csv`. Average wait is defined here as
-`total_waiting / vehicles_arrived`.
+`total_waiting / vehicles_arrived`. The fixed-timer sweep in Question 26 shows
+that the 20-cycle baseline is not the only possible fixed setting; in Balanced,
+adaptive ties a 10-cycle fixed timer.
 
 ## 25. What are the main limitations of this project?
 - It is simulation-only: no FPGA synthesis, place-and-route, timing, power or
   hardware validation was done.
 - The traffic model is idealised: deterministic arrivals, aggregate queues,
   one vehicle served per green cycle, and no turning lanes, vehicle types,
-  speeds or sensor errors.
+  speeds or sensor errors. The comparison and sweep testbenches track an exact
+  integer queue and derive the adaptive controller's 2-bit traffic level from
+  it, so real sensing noise and delay are absent.
 - There are no physical sensors or real pedestrian/emergency hardware; the
-  inputs are testbench signals.
+  inputs are testbench signals. There are no input synchronizers, no `ped_req`
+  button debouncing, and no detector latency or fault handling.
 - `emg_ns` and `emg_ew` are assumed to be held high for the whole emergency
-  presence; there is no detector latency or fault handling.
+  presence.
 - Only one isolated intersection is modelled, with fixed parameter defaults
   and a simple 0-4 / 5-9 / 10+ queue threshold scheme.
+- The comparison numbers are for four deterministic 2000-cycle scenarios. For
+  overloaded fixed settings, the queue keeps growing, so both the queued count
+  and average wait depend on the simulation length.
+
+## 26. Why did you choose 20 cycles for the fixed timer, and what happens with other values?
+Twenty cycles is the middle of the adaptive range (10, 20 and 30 cycles) and
+gives a symmetric round of `20 + 3 + 2 + 20 + 3 + 2 = 50` cycles. Each road can
+then serve at most `20 / 50 = 0.4` vehicles per cycle. It is a reasonable
+baseline, not an optimised value: it is above the balanced demand (about
+0.167 vehicles per cycle) but below the heavy-road demand (0.5).
+
+`tb/tb_sweep.v` runs `GREEN_FIXED = 10`, 20 and 30 on the same four scenarios
+and writes `results/fixed_sweep.csv`. The average waits are:
+
+| Scenario | Adaptive | Fixed 10 | Fixed 20 | Fixed 30 |
+|---|---:|---:|---:|---:|
+| Balanced | 8.9686 | 8.9686 | 11.7305 | 14.6332 |
+| NS heavy | 10.3017 | 281.9733 | 175.2767 | 132.1058 |
+| EW heavy | 10.2850 | 283.1192 | 176.5275 | 133.5125 |
+| Changing | 10.2908 | 192.8250 | 107.3467 | 79.2783 |
+
+- **Fixed 10:** round length 30 cycles, maximum service `10/30 = 0.333`
+  vehicles per cycle. In Balanced, adaptive ties Fixed 10 exactly (8.9686)
+  because the queues stay low and adaptive also chooses 10-cycle greens every
+  time. Fixed 10 is worst in the heavy and changing scenarios.
+- **Fixed 20:** round length 50 cycles, maximum service 0.4 vehicles per
+  cycle. It improves on Fixed 10 in heavy/changing traffic but is still below
+  the 0.5 heavy demand.
+- **Fixed 30:** round length 70 cycles, maximum service `30/70 = 0.4286`
+  vehicles per cycle. It is the best fixed setting in heavy/changing traffic
+  because the long green serves more vehicles, but it is worst in Balanced
+  (14.6332) because it wastes green time on a quiet road. It is still below
+  the 0.5 heavy demand, so a fixed queue keeps growing and its wait depends on
+  the simulation length.
+
+Adaptive does better in the heavy and changing cases by giving 30 cycles to
+the busy road and 10 cycles to the quiet road, which raises the busy road's
+service rate to `30/50 = 0.6` vehicles per cycle. In Balanced it only ties
+Fixed 10, so no single fixed value is best everywhere.

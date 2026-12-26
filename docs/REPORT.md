@@ -17,11 +17,14 @@ all red and walk are never shortened, including during an emergency.
 A self-checking testbench checks five safety rules on every cycle and runs
 eleven directed tests plus an extra fixed-mode check. The final run reported
 `SUMMARY: PASS (2340 checks, 0 errors)`. A comparison testbench then ran the
-adaptive and fixed-timer controllers with identical vehicle arrivals on
-separate queues for 2000 cycles in each of four scenarios. In this run the
-adaptive controller had lower total waiting and fewer queued vehicles in all
-four scenarios. The design is verified in simulation only and is not a
-hardware implementation.
+adaptive controller and a 20-cycle fixed-timer controller with identical
+vehicle arrivals on separate queues for 2000 cycles in each of four scenarios.
+Compared with that 20-cycle fixed timer, the adaptive controller had lower
+total waiting and fewer queued vehicles in all four scenarios. A fixed-timer
+sweep with `GREEN_FIXED = 10`, 20 and 30 showed that adaptive tied the 10-cycle
+fixed timer exactly in the Balanced scenario, and was better than all three
+fixed settings in the other three scenarios. The design is verified in
+simulation only and is not a hardware implementation.
 
 ## 1. Introduction
 
@@ -32,12 +35,13 @@ needs. This project studies a small controller that keeps the safety rules of
 a fixed sequence but changes the green duration according to the number of
 vehicles waiting.
 
-The project has four main parts:
+The project has five main parts:
 
 1. A six-state controller in `rtl/traffic_controller.v`.
 2. A self-checking testbench in `tb/tb_traffic_controller.v`.
 3. A comparison testbench in `tb/tb_compare.v`.
-4. This report, a viva question sheet and the README.
+4. A fixed-timer sweep testbench in `tb/tb_sweep.v`.
+5. This report, a viva question sheet and the README.
 
 The model is idealised. The traffic inputs are 2-bit level codes rather than
 real sensors, and vehicles are counted as integer queues in the testbench. The
@@ -185,8 +189,11 @@ branch, and the default state/output choice is safe all-red behaviour.
 ### 7.1 Module interface and parameters
 
 `traffic_controller` has inputs `clk`, `rst`, `traffic_ns[1:0]`,
-`traffic_ew[1:0]`, `ped_req`, `emg_ns` and `emg_ew`. Its registered outputs are
-`ns_light[2:0]`, `ew_light[2:0]` and `walk`.
+`traffic_ew[1:0]`, `ped_req`, `emg_ns` and `emg_ew`. The outputs
+`ns_light[2:0]`, `ew_light[2:0]` and `walk` are declared `reg` because they are
+assigned in a combinational `always @*` block, but they are not clocked
+registers. They are combinational Moore outputs decoded only from the current
+`state`.
 
 | Parameter | Default | Purpose |
 |---|---:|---|
@@ -364,17 +371,19 @@ The final summary was `PASS (2340 checks, 0 errors)`.
 ### 9.1 Comparison model
 
 `tb/tb_compare.v` instantiates two controllers: `ADAPTIVE = 1` and
-`ADAPTIVE = 0`. Both receive the same arrival events on each road, but each
-controller has its own integer queues, so its traffic level comes from its own
-queue length: 0-4 low, 5-9 medium, 10 or more high. There are no pedestrian or
-emergency inputs in this test.
+`ADAPTIVE = 0` with the default `GREEN_FIXED = 20`. Both receive the same
+arrival events on each road, but each controller has its own integer queue, so
+its traffic level comes from its own queue length: 0-4 low, 5-9 medium, 10 or
+more high. `tb/tb_sweep.v` uses the same arrivals, cycle convention and queue
+model with three fixed controllers (`ADAPTIVE = 0`) at `GREEN_FIXED = 10`, 20
+and 30. There are no pedestrian or emergency inputs in these tests.
 
-The cycle convention in the testbench is:
+The cycle convention in both testbenches is:
 
 1. At a falling edge, if a road is green, one queued vehicle leaves that
    controller's queue for that road.
-2. Scheduled arrivals for the cycle are then added to both controllers'
-   queues (identical arrival cycles).
+2. Scheduled arrivals for the cycle are then added to each controller's queue
+   (identical arrival cycles).
 3. Both queue lengths are added to that controller's total waiting for the
    cycle.
 4. Traffic level inputs for the next rising edge are set from the updated
@@ -385,9 +394,11 @@ The cycle convention in the testbench is:
 
 Each scenario runs for 2000 cycles. Total waiting is the sum of both queue
 lengths over all 2000 cycles. Average wait is, as specified in the brief,
-`total_waiting / vehicles_arrived`.
+`total_waiting / vehicles_arrived`. When a road is overloaded, queues keep
+growing during the run, so these totals and averages depend on the simulation
+length (see Section 9.4).
 
-Run commands:
+Comparison run commands:
 
 ```bash
 iverilog -g2001 -Wall -o results/cmp.out rtl/traffic_controller.v tb/tb_compare.v
@@ -401,9 +412,10 @@ both controllers received the same number of arrivals. It reported:
 SUMMARY: PASS (all queue and arrival checks passed)
 ```
 
-### 9.2 Actual results
+### 9.2 Actual results (adaptive vs 20-cycle fixed)
 
-The table below is the content of `results/comparison.csv`.
+The table below is the content of `results/comparison.csv`. The rows labelled
+`Fixed` are the default fixed controller with `GREEN_FIXED = 20`.
 
 | Scenario | Controller | Vehicles arrived | Vehicles served | Still queued | Total waiting | Average wait |
 |---|---|---:|---:|---:|---:|---:|
@@ -419,36 +431,115 @@ The table below is the content of `results/comparison.csv`.
 These numbers are reported exactly as produced by the simulation. No traffic
 pattern, threshold or timing was tuned to favour the adaptive controller.
 
-### 9.3 Analysis
+### 9.3 Fixed-timer sweep (GREEN_FIXED = 10, 20 and 30)
+
+`tb/tb_sweep.v` runs three fixed controllers with `GREEN_FIXED = 10`, 20 and 30
+side by side on the same arrivals and queue model. It writes
+`results/fixed_sweep.csv`; `results/comparison.csv` is left unchanged.
+
+Run commands:
+
+```bash
+iverilog -g2001 -Wall -o results/sweep.out rtl/traffic_controller.v tb/tb_sweep.v
+vvp results/sweep.out
+```
+
+The testbench checks queue accounting for all three fixed settings and reported:
+
+```text
+SUMMARY: PASS (all queue and arrival checks passed)
+```
+
+The table below is the content of `results/fixed_sweep.csv`.
+
+| Scenario | Fixed green | Vehicles arrived | Vehicles served | Still queued | Total waiting | Average wait |
+|---|---:|---:|---:|---:|---:|---:|
+| Balanced | 10 | 668 | 665 | 3 | 5991 | 8.9686 |
+| Balanced | 20 | 668 | 662 | 6 | 7836 | 11.7305 |
+| Balanced | 30 | 668 | 661 | 7 | 9775 | 14.6332 |
+| NS heavy | 10 | 1200 | 866 | 334 | 338368 | 281.9733 |
+| NS heavy | 20 | 1200 | 991 | 209 | 210332 | 175.2767 |
+| NS heavy | 30 | 1200 | 1055 | 145 | 158527 | 132.1058 |
+| EW heavy | 10 | 1200 | 863 | 337 | 339743 | 283.1192 |
+| EW heavy | 20 | 1200 | 998 | 202 | 211833 | 176.5275 |
+| EW heavy | 30 | 1200 | 1043 | 157 | 160215 | 133.5125 |
+| Changing | 10 | 1200 | 1031 | 169 | 231390 | 192.8250 |
+| Changing | 20 | 1200 | 1098 | 102 | 128816 | 107.3467 |
+| Changing | 30 | 1200 | 1116 | 84 | 95134 | 79.2783 |
+
+The `Fixed green = 20` rows match the `Fixed` rows of `results/comparison.csv`
+exactly, confirming that both testbenches use the same model.
+
+For a direct average-wait comparison (adaptive values from
+`results/comparison.csv`):
+
+| Scenario | Adaptive | Fixed 10 | Fixed 20 | Fixed 30 |
+|---|---:|---:|---:|---:|
+| Balanced | 8.9686 | 8.9686 | 11.7305 | 14.6332 |
+| NS heavy | 10.3017 | 281.9733 | 175.2767 | 132.1058 |
+| EW heavy | 10.2850 | 283.1192 | 176.5275 | 133.5125 |
+| Changing | 10.2908 | 192.8250 | 107.3467 | 79.2783 |
+
+The adaptive controller **ties** the 10-cycle fixed timer exactly in the
+Balanced scenario (same arrived, served, queued, total waiting and average
+wait). It ties no other fixed setting.
+
+### 9.4 Analysis
 
 - **Balanced (P = 6 for both roads):** each road receives about 1/6 vehicle per
-  cycle. Both controllers keep up, so the queues stay small. Adaptive green
-  times of 10, 20 or 30 cycles match the observed levels, while fixed always
-  uses 20 cycles. In this run adaptive had lower total waiting (5991 vs 7836)
-  and fewer vehicles left queued (3 vs 6).
+  cycle, which is below the capacity of all three fixed settings, so queues
+  stay small. The adaptive controller's queues stayed below the medium
+  threshold of 5, so it selected a 10-cycle green every time. That made its
+  light sequence identical to the Fixed 10 controller: both ended with 665
+  served, 3 queued, total waiting 5991 and average wait 8.9686. Thus adaptive
+  **only ties** Fixed 10 in Balanced; it is better than Fixed 20 (11.7305) and
+  Fixed 30 (14.6332) there. Longer fixed greens waste green time on a road
+  whose queue is already cleared.
 - **NS heavy (P = 2 NS, P = 10 EW):** NS receives 0.5 vehicle per cycle and EW
-  receives 0.1. With fixed 20-cycle greens, the repeating NS + EW round is
-  50 cycles long, and NS is green for only 20 of those cycles. That gives a
-  maximum NS service rate of 20/50 = 0.4 vehicles per cycle, below the 0.5
-  arrival rate. The NS queue therefore grows by about 0.1 vehicle per cycle,
-  leaving 209 queued at the end. EW green time is under-used because EW has
-  few vehicles. The adaptive controller gives longer green time when its own
-  queue is high (up to 30 cycles), serving 1197 of 1200 arrivals and leaving
-  only 3 queued in this run.
-- **EW heavy (P = 10 NS, P = 2 EW):** this is the mirror case. Fixed leaves 202
-  queued (average wait 176.5275); adaptive leaves 7 queued (average wait
-  10.2850). The small difference from NS heavy (3 vs 7 queued) comes from the
-  deterministic start with NS green, reset values and where the 2000-cycle
-  window ends; the schedules are not mirror-symmetric around the start.
+  receives 0.1. For a fixed green of `G` cycles, one full NS + EW round lasts
+  `G + 3 + 2 + G + 3 + 2 = 2G + 10` cycles, so each road can serve at most
+  `G / (2G + 10)` vehicles per cycle: 0.3333 for `G = 10`, 0.4 for `G = 20` and
+  about 0.4286 for `G = 30`. All three are below the 0.5 NS arrival rate, so
+  the NS queue grows under every fixed setting. The sweep shows this directly:
+  Fixed 10, 20 and 30 leave 334, 209 and 145 vehicles queued, with average
+  waits 281.9733, 175.2767 and 132.1058. In contrast, the adaptive controller
+  gives the busy NS road 30 cycles and the quiet EW road 10 cycles when their
+  queues are high and low, which gives NS up to `30 / 50 = 0.6` vehicles per
+  cycle. It serves 1197 of 1200 arrivals and leaves only 3 queued (average
+  wait 10.3017).
+- **EW heavy (P = 10 NS, P = 2 EW):** this is the mirror case with the same
+  fixed-capacity problem. Fixed 10, 20 and 30 leave 337, 202 and 157 queued
+  (average waits 283.1192, 176.5275 and 133.5125); adaptive leaves 7 queued
+  (average wait 10.2850). The small difference from NS heavy (3 vs 7 queued)
+  comes from the deterministic start with NS green, reset values and where the
+  2000-cycle window ends; the schedules are not mirror-symmetric around the
+  start.
 - **Changing (NS P = 2 then 10; EW P = 10 then 2):** in the first 1000 cycles
   NS is overloaded while EW is light; in the second 1000 cycles the roles
-  reverse. Fixed builds an NS backlog early and then has an EW backlog later,
-  ending with 102 queued and total waiting 128816. Adaptive reacts to the
-  queue levels in each half and ends with 5 queued and total waiting 12349.
+  reverse. A fixed timer gives the same green to both roads in both halves, so
+  the currently heavy road builds a backlog. Fixed 10, 20 and 30 end with 169,
+  102 and 84 queued (average waits 192.8250, 107.3467 and 79.2783); adaptive
+  shifts its green times with the queues and ends with 5 queued (average wait
+  10.2908).
+- **Why the large fixed-timer waits depend on simulation length:** the very
+  large fixed-timer averages in NS heavy, EW heavy and Changing come from
+  overload, where a road receives vehicles faster than its fixed green share
+  can serve them. For example, with demand `lambda = 0.5` and service rate
+  `mu = G / (2G + 10) < 0.5`, the queue grows by roughly `lambda - mu` vehicles
+  per cycle. Over a window of `T` cycles, total waiting (the sum of queue
+  lengths over the window) grows roughly like `0.5 * (lambda - mu) * T^2`,
+  while the number of arrivals grows like `lambda * T`; their ratio, the
+  average wait, therefore grows roughly linearly with `T` (up to start-up and
+  phase effects). So the reported queues and averages are not steady-state
+  values: they are for this 2000-cycle simulation, and a longer run would make
+  them larger. The balanced scenario is stable, so its waits stay bounded.
 
-In this run the adaptive controller was better in all four scenarios and was
-not worse in any scenario. This is a result for this idealised queue model and
-these four deterministic scenarios, not a general proof for real traffic.
+Compared with the **20-cycle** fixed timer, the adaptive controller was better
+in all four scenarios. The sweep qualifies that statement: adaptive tied
+Fixed 10 exactly in Balanced, and it was better than all three fixed settings
+(10, 20 and 30) in NS heavy, EW heavy and Changing. This is a result for this
+idealised queue model and these four deterministic scenarios, not a general
+proof for real traffic.
 
 ## 10. Limitations
 
@@ -463,8 +554,18 @@ these four deterministic scenarios, not a general proof for real traffic.
   vehicle in seconds.
 - **No physical sensors:** `traffic_ns`, `traffic_ew`, `ped_req`, `emg_ns` and
   `emg_ew` are testbench signals. There are no inductive loops, cameras,
-  pedestrian buttons, debouncing circuits, emergency detectors or detector
-  latency models.
+  pedestrian buttons, emergency detectors or detector latency models.
+- **No input synchronizers or button debouncing:** all inputs are generated
+  synchronously with `clk` by the testbenches. In real hardware, asynchronous
+  sensor, emergency and pedestrian-button inputs would need synchronizers to
+  avoid metastability, and `ped_req` would need a debouncing circuit so one
+  physical button press is not seen as several requests.
+- **Exact queue count from the testbench:** the comparison and sweep
+  testbenches keep an exact integer queue for each road and derive the
+  controller's 2-bit traffic level from that queue (0-4 low, 5-9 medium, 10 or
+  more high). The RTL itself receives only the 2-bit level, but the level is
+  computed from an exact queue count with no sensor noise, missed vehicles or
+  detection delay. Real sensors would not provide such a clean queue count.
 - **Single intersection and fixed parameters:** only one isolated NS/EW
   crossing is modelled, with default timing values. Multi-intersection
   coordination, night/flash modes and manual control are absent.
@@ -473,7 +574,9 @@ these four deterministic scenarios, not a general proof for real traffic.
   external emergency signal.
 - **Finite comparison:** the comparison uses four deterministic scenarios of
   2000 cycles each. Different arrival phases, longer runs, warm-up exclusions
-  or a different service/arrival ordering could change the exact numbers.
+  or a different service/arrival ordering could change the exact numbers. For
+  overloaded fixed settings, a longer run increases both the queue and the
+  average wait (Section 9.4).
 
 ## 11. Future Work
 
